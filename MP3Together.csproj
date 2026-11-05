@@ -11,6 +11,8 @@
 	</PropertyGroup>
 	<ItemGroup>
 	  <None Remove=".gitignore" />
+	  <None Remove="0.1.zip" />
+	  <None Remove="0.2.zip" />
 	  <None Remove="preview.png" />
 	</ItemGroup>
 	<ItemGroup>
@@ -77,6 +79,8 @@
 	</ItemGroup>
 	<ItemGroup>
 		<Compile Include="DecoderHandler.cs" />
+		<Compile Include="MP3Console.cs" />
+		<Compile Include="MP3Controller.cs" />
 		<Compile Include="MP3Together.cs" />
 		<Compile Include="ErrorHandler.cs" />
 		<Compile Include="Playback.cs" />
@@ -87,11 +91,6 @@
 		<Compile Include="UI.cs" />
 		<Compile Include="Updater.cs" />
 		<Compile Include="Properties\AssemblyInfo.cs" />
-	</ItemGroup>
-	<ItemGroup>
-		<EmbeddedResource Include="Sprites\BrowseIcon.png" />
-		<EmbeddedResource Include="Sprites\PauseIcon.png" />
-		<EmbeddedResource Include="Sprites\StopIcon.png" />
 	</ItemGroup>
 	<Target Name="CopyToPlugins" AfterTargets="Build">
 		<Copy SourceFiles="$(TargetPath)" DestinationFolder="D:\Program\Steam\steamapps\common\Casualties Unknown Demo\BepInEx\plugins\MP3Together" />

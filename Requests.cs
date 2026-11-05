@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -116,14 +116,16 @@ namespace MP3Together {
             int maxBytes = reader.AvailableBytes >= 4 ? reader.GetInt() : 0;
             if (tid != CurrentTransferId(syncId)) return;
             MP3TogetherPlugin.Debug.SendRejected(syncId, reason, maxBytes);
+            (string Ext, byte[] Bytes) sentFile;
+            long sentBytes = Patch_InterceptBrowsePlay.pendingFiles.TryGetValue(syncId, out sentFile) && sentFile.Bytes != null ? sentFile.Bytes.Length : 0;
             LocalLibraryUI.AbortActive(syncId);
             string text;
-            if (reason == Protocol.REJECT_TOO_LARGE) text = maxBytes > 0 ? "host refused the file, too large (limit " + (maxBytes / 1048576f).ToString("F1") + " MB)." : "host ran out of memory for this file.";
-            else if (reason == Protocol.REJECT_BUSY) text = "host is busy receiving other songs, try again in a moment.";
-            else if (reason == Protocol.REJECT_MUTED) text = "the host muted your music.";
-            else if (reason == Protocol.REJECT_STOPPED) text = "the host stopped your song.";
-            else if (reason == Protocol.REJECT_REPLACED) text = "another player started a song on this MP3 player, your transfer was replaced.";
-            else text = "host refused the file.";
+            if (reason == Protocol.REJECT_TOO_LARGE) text = maxBytes > 0 ? "file too big mrrp (Host limit " + (maxBytes / 1048576f).ToString("F1") + " MB)." : "Host ran out of memory for this big file mrrp" + (sentBytes > 0 ? " (" + (sentBytes / 1048576f).ToString("F1") + " MB)." : ".");
+            else if (reason == Protocol.REJECT_BUSY) text = "Host is busy, try again later.";
+            else if (reason == Protocol.REJECT_MUTED) text = "you got muted.";
+            else if (reason == Protocol.REJECT_STOPPED) text = "Host stopped your song.";
+            else if (reason == Protocol.REJECT_REPLACED) text = "someone took your MP3 player, your transfer is done for.";
+            else text = "but Host refused.";
             Msg.Error("mp3together: " + text);
         }
         static void OnVolume(knetid sender, NetDataReader reader) {
@@ -140,7 +142,7 @@ namespace MP3Together {
             if (tid != CurrentTransferId(syncId)) return;
             MP3TogetherPlugin.Debug.NetState("OnHave", "host already has this song, syncId=" + syncId + " - stopping the send");
             LocalLibraryUI.AbortActive(syncId);
-            Msg.Log("mp3together: the host already has this song, it plays from the host's copy.");
+            Msg.Log("mp3together: the Host remember this song.");
         }
         static void OnPluginPong(knetid sender, NetDataReader reader) {
             byte hostVersion = reader.AvailableBytes > 0 ? reader.GetByte() : (byte)1;
@@ -151,7 +153,7 @@ namespace MP3Together {
         }
         static void OnLoadApproved(knetid sender, NetDataReader reader) {
             MP3TogetherPlugin.Debug.NetState("OnLoadApproved", "received MSG_LOAD_APPROVED from sender=" + sender);
-            Msg.Log("mp3together: host approved - loading device folder music now.");
+            Msg.Log("mp3together: host approved loading custommusic.");
             Patch_GateNativeMusicListRequest.ClientApproved = true;
             Patch_GateNativeMusicListRequest.TrySendNativeMusicListRequest();
         }
@@ -227,8 +229,8 @@ namespace MP3Together {
         }
         static void AlertOutdatedClient(knetid sender, byte clientVersion) {
             string who = Notify.DescribePlayer(sender);
-            string clientMsg = "[MP3Together] Your MP3Together is outdated (protocol " + clientVersion + ", host needs " + Protocol.OUTDATED_BELOW + " / v" + UpdaterConfig.PLUGIN_VERSION + "+). Update to the latest version: " + Protocol.RELEASES_URL;
-            string hostMsg = "[MP3Together] " + who + " runs an outdated MP3Together (protocol " + clientVersion + ", current " + Protocol.VERSION + ") - told them to update.";
+            string clientMsg = "[MP3Together] MP3Together is outdated (protocol " + clientVersion + ", host use " + Protocol.OUTDATED_BELOW + " / v" + UpdaterConfig.PLUGIN_VERSION + "+). Update: " + Protocol.RELEASES_URL;
+            string hostMsg = "[MP3Together] " + who + " runs outdated " + clientVersion + " MP3Together (current " + Protocol.VERSION + ").";
             MP3TogetherPlugin.Log.LogWarning("mp3together: " + hostMsg);
             MP3TogetherPlugin.Debug.OutdatedClient((ushort)sender, clientVersion);
             Msg.Log(hostMsg);
@@ -252,7 +254,7 @@ namespace MP3Together {
         }
         internal static knetid? pendingRequester;
         internal static bool pendingActive;
-        private const float PROMPT_REFRESH_SECONDS = 31f;
+        private const float PROMPT_REFRESH_SECONDS = 60f;
         private static float promptShownAt = -1000f;
         internal static void ResetForNewSession() {
             pendingRequester = null;
@@ -308,7 +310,7 @@ namespace MP3Together {
                 SendLoadApproved(sender);
                 return;
             }
-            Server_HandleLoadRequest(sender);
+            Server_HandleLoadRequest(sender, !automatic);
         }
         internal static void ForgetClient(ushort id) {
             approvedClients.Remove(id);
@@ -323,7 +325,7 @@ namespace MP3Together {
                 break;
             }
         }
-        internal static void Server_HandleLoadRequest(knetid? sender) {
+        internal static void Server_HandleLoadRequest(knetid? sender, bool tellRequester = false) {
             string who = sender.HasValue ? sender.Value.ToString() : "host (self)";
             if (sender.HasValue) waiters.Add((ushort)sender.Value);
             if (MP3TogetherPlugin.AutoLoadMusic.Value) {
@@ -336,7 +338,8 @@ namespace MP3Together {
             if (pendingActive) {
                 if (sender.HasValue) pendingRequester = sender;
                 if (Time.unscaledTime - promptShownAt < PROMPT_REFRESH_SECONDS) {
-                    MP3TogetherPlugin.Debug.Trace("Server_HandleLoadRequest", "load request from " + who + " while the prompt is still showing - not queuing another one");
+                    MP3TogetherPlugin.Debug.Trace("Server_HandleLoadRequest", "load request from " + who + " while the prompt is still waiting - not showing another one");
+                    if (tellRequester && sender.HasValue) Notify.AlertTo(sender.Value, "[MP3Together] The host is having a panic attack.");
                     return;
                 }
             } else {
@@ -345,9 +348,10 @@ namespace MP3Together {
             }
             MP3TogetherPlugin.Debug.Trace("Server_HandleLoadRequest", "load request from " + who + " is PENDING - showing prompt to host");
             promptShownAt = Time.unscaledTime;
-            Msg.Log("mp3together: [ALERT] music load requested - answer the prompt.");
-            MP3TogetherPlugin.PostHudOnlyStatus("mp3together: pending music-load request");
-            PendingPromptUI.Show(pendingRequester.HasValue ? "A player wants to load custom music. Load it now?" : "Load the music from the custommusic folder now?", AcceptPendingRequest, RejectPendingRequest);
+            if (tellRequester && sender.HasValue) Notify.AlertTo(sender.Value, "[MP3Together] The host received your load request.");
+            Msg.Log("mp3together: [ALERT] music load requested.");
+            MP3Controller.PostHudOnlyStatus("mp3together: pending music-load request");
+            PendingPromptUI.Show(pendingRequester.HasValue ? "A player wants to load custommusic." : "Load custommusic?", AcceptPendingRequest, RejectPendingRequest);
         }
         internal static void AcceptPendingRequest() {
             PendingPromptUI.Hide();
@@ -369,7 +373,7 @@ namespace MP3Together {
                 SendLoadApproved((knetid)id);
                 SendLoadResult((knetid)id, true);
             }
-            Msg.Log("mp3together: music load approved.");
+            Msg.Log("mp3together: music load request approved.");
         }
         internal static void RejectPendingRequest() {
             PendingPromptUI.Hide();
@@ -396,7 +400,7 @@ namespace MP3Together {
         }
         static void SendLoadResult(knetid? requester, bool accepted) {
             if (!requester.HasValue) return;
-            string msg = accepted ? "Host accepted your request - loading music now." : "Host rejected your request to load music.";
+            string msg = accepted ? "Host accepted your load request." : "Host rejected your load request.";
             Notify.AlertTo(requester.Value, msg);
         }
         static void OnPause(knetid sender, NetDataReader reader) {
@@ -420,7 +424,7 @@ namespace MP3Together {
             starters[syncId] = (ushort)sender;
             MP3TogetherPlugin.Debug.CopyHit(syncId, name, totalLen);
             MP3TogetherPlugin.Debug.TransferFrom((ushort)sender, syncId, totalLen, ext);
-            Msg.Log("mp3together: " + Notify.DescribePlayer(sender) + " plays " + name + " from the host's copy, nothing is sent.");
+            Msg.Log("mp3together: you remember " + name + " from " + Notify.DescribePlayer(sender) + ".");
             DecoderHandler.StartFromFile(syncId, seq, ext, path);
             if (transferId != 0) SendHave(sender, syncId, transferId);
         }
@@ -437,14 +441,14 @@ namespace MP3Together {
         static void RejectTransfer(knetid sender, ushort syncId, ushort transferId, byte reason, int totalLen) {
             string name = reason == Protocol.REJECT_TOO_LARGE ? "too large" : reason == Protocol.REJECT_BUSY ? "busy" : reason == Protocol.REJECT_MUTED ? "muted" : "invalid";
             string text;
-            if (reason == Protocol.REJECT_TOO_LARGE) text = "The host ran out of memory for this file (" + Megabytes(Math.Max(totalLen, 0)) + " MB).";
-            else if (reason == Protocol.REJECT_BUSY) text = "The host is busy receiving other songs, try again in a moment.";
-            else if (reason == Protocol.REJECT_MUTED) text = "The host muted your music.";
-            else text = "The host can't accept this file (empty, or not mp3, wav or ogg).";
+            if (reason == Protocol.REJECT_TOO_LARGE) text = "host is forgetful for this large amount of memory (" + Megabytes(Math.Max(totalLen, 0)) + " MB).";
+            else if (reason == Protocol.REJECT_BUSY) text = "Host is busy, try again later.";
+            else if (reason == Protocol.REJECT_MUTED) text = "you got muted.";
+            else text = "What is this? (empty, or not mp3, wav or ogg).";
             string who = Notify.DescribePlayer(sender);
             MP3TogetherPlugin.Log.LogWarning("mp3together: rejected transfer from " + who + " syncId=" + syncId + " (" + name + "): " + text);
             MP3TogetherPlugin.Debug.TransferRejected((ushort)sender, syncId, name, totalLen);
-            Msg.Log("mp3together: rejected a song from " + who + " - " + text);
+            Msg.Log("mp3together: rejected " + who + ", " + text);
             Notify.AlertTo(sender, "[MP3Together] " + text);
             if (transferId != 0) SendReject(sender, syncId, transferId, reason, 0);
         }
@@ -489,7 +493,7 @@ namespace MP3Together {
                 bool otherPlayer = (ushort)old.Sender != senderId;
                 DropTransfer(syncId, old, otherPlayer ? "another player took over this mp3 player" : "the same player restarted this transfer");
                 if (otherPlayer) {
-                    Notify.AlertTo(old.Sender, "[MP3Together] Another player started a song on this MP3 player, your transfer was replaced.");
+                    Notify.AlertTo(old.Sender, "[MP3Together] someone took your MP3 player, your transfer is done for.");
                     if (old.TransferId != 0) SendReject(old.Sender, syncId, old.TransferId, Protocol.REJECT_REPLACED, 0);
                 }
             }
@@ -705,7 +709,11 @@ namespace MP3Together {
         }
     }
     internal static class Patch_GateNativeMusicListRequest {
-        private const byte NATIVE_MSG_REQUEST_MUSIC_LIST = (byte)NetmsgId.SERVER_MP3RequestMusicList;
+        internal static readonly byte NATIVE_MSG_REQUEST_MUSIC_LIST = ResolveId("SERVER_MP3RequestMusicList");
+        internal static readonly byte NATIVE_MSG_PLAY_CUSTOM_MUSIC = ResolveId("SERVER_MP3PlayCustomMusic");
+        private static byte ResolveId(string name) {
+            return (byte)(NetmsgId)Enum.Parse(typeof(NetmsgId), name);
+        }
         internal static bool ClientApproved;
         internal static void ResetForNewSession() {
             ClientApproved = false;
@@ -761,6 +769,7 @@ namespace MP3Together {
             pendingMutes.Clear();
             nextPendingId = 1;
             lastSentAt = -1000f;
+            RefreshHints();
         }
         internal static bool IsMuted(knetid id) {
             return muted.Contains((ushort)id);
@@ -774,82 +783,9 @@ namespace MP3Together {
             if (noticeAt.TryGetValue((ushort)id, out last) && now - last < NOTICE_SECONDS) return;
             noticeAt[(ushort)id] = now;
             MP3TogetherPlugin.Debug.Trace("MuteList", "play request from muted client " + (ushort)id + " ignored");
-            Notify.AlertTo(id, "[MP3Together] The host muted your music.");
+            Notify.AlertTo(id, "[MP3Together] You are muted.");
         }
-        private static bool TryBool(string text, out bool value) {
-            string t = text.ToLowerInvariant();
-            value = t == "true" || t == "on" || t == "1" || t == "yes";
-            return value || t == "false" || t == "off" || t == "0" || t == "no";
-        }
-        private static ScavPlayer FindById(string query, out string problem) {
-            problem = null;
-            ushort id;
-            ScavPlayer found;
-            if (!ushort.TryParse(query.Trim(), out id)) {
-                problem = "the ID must be a number.";
-                return null;
-            }
-            if (ScavPlayer.TryGetPlayerFromClientId((knetid)id, out found) && found != null) return found;
-            problem = "no player has the ID " + id + ".";
-            return null;
-        }
-        private static ScavPlayer Find(string query, out string problem) {
-            problem = null;
-            var dict = AccessTools.Field(typeof(ScavPlayer), "ClientIdToPlayerDict").GetValue(null) as System.Collections.IDictionary;
-            if (dict == null) {
-                problem = "the player list is not available.";
-                return null;
-            }
-            ushort id;
-            ScavPlayer found;
-            if (ushort.TryParse(query, out id) && ScavPlayer.TryGetPlayerFromClientId((knetid)id, out found) && found != null) return found;
-            var matches = new List<ScavPlayer>();
-            foreach (object value in dict.Values) {
-                ScavPlayer p = value as ScavPlayer;
-                if (p == null || string.IsNullOrEmpty(p.playerName)) continue;
-                if (string.Equals(p.playerName, query, StringComparison.OrdinalIgnoreCase)) return p;
-                if (p.playerName.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) matches.Add(p);
-            }
-            if (matches.Count == 1) return matches[0];
-            if (matches.Count > 1) {
-                var names = new List<string>();
-                foreach (ScavPlayer p in matches) names.Add(p.playerName + " (id " + p.playerId + ")");
-                problem = "more than one player matches: " + string.Join(", ", names.ToArray()) + ".";
-                return null;
-            }
-            problem = "no player matches \"" + query + "\".";
-            return null;
-        }
-        private static ScavPlayer Target(string[] args, string usage, bool allowBool, bool hostOnly, bool byId, out bool? value) {
-            value = null;
-            if (hostOnly ? !Krok.IsServer : !Krok.IsRunning) {
-                Msg.Error(hostOnly ? "mp3together: this command works only for the host of a running session." : "mp3together: this command needs a running session.");
-                return null;
-            }
-            if (args == null || args.Length < 2) {
-                Msg.Log("mp3together: usage: " + usage);
-                return null;
-            }
-            int end = args.Length;
-            bool parsed;
-            if (allowBool && args.Length > 2 && TryBool(args[args.Length - 1], out parsed)) {
-                value = parsed;
-                end--;
-            }
-            string query = string.Join(" ", args, 1, end - 1).Trim();
-            string problem;
-            ScavPlayer target = byId ? FindById(query, out problem) : Find(query, out problem);
-            if (target == null) {
-                Msg.Error("mp3together: " + problem);
-                return null;
-            }
-            if (target.IsLocal) {
-                Msg.Error("mp3together: you can't use this on yourself.");
-                return null;
-            }
-            return target;
-        }
-        private static void ApplyMute(ScavPlayer target, bool mute) {
+        internal static void ApplyMute(ScavPlayer target, bool mute) {
             ushort id = (ushort)target.playerId;
             if (mute) {
                 muted.Add(id);
@@ -857,54 +793,40 @@ namespace MP3Together {
             } else {
                 muted.Remove(id);
             }
-            Msg.Log("mp3together: " + Notify.DescribePlayer(target.playerId) + (mute ? " is muted and can't play music." : " is unmuted."));
+            Msg.Log("mp3together: " + Notify.DescribePlayer(target.playerId) + (mute ? " is muted." : " is unmuted."));
             Notify.AlertTo(target.playerId, mute ? "[MP3Together] The host muted your music." : "[MP3Together] The host unmuted your music.");
         }
-        internal static void RunMute(string[] args, bool byId) {
-            bool? value;
-            ScavPlayer target = Target(args, byId ? "MP3mute mute ID <ID> [true|false]" : "MP3mute mute player <name or id> [true|false]", true, true, byId, out value);
-            if (target == null) return;
+        internal static void SetSongLoadBlocked(ScavPlayer target, bool block) {
             ushort id = (ushort)target.playerId;
-            ApplyMute(target, value.HasValue ? value.Value : !muted.Contains(id));
-        }
-        internal static void RunMuteSongLoad(string[] args, bool byId) {
-            bool? value;
-            ScavPlayer target = Target(args, byId ? "MP3mute load ID <ID> [true|false]" : "MP3mute load player <name or id> [true|false]", true, true, byId, out value);
-            if (target == null) return;
-            ushort id = (ushort)target.playerId;
-            bool block = value.HasValue ? value.Value : !songLoadBlocked.Contains(id);
             if (block) {
                 songLoadBlocked.Add(id);
                 Patch_RegisterServerReceivers.ForgetClient(id);
             } else {
                 songLoadBlocked.Remove(id);
             }
-            Msg.Log("mp3together: " + Notify.DescribePlayer(target.playerId) + (block ? " can't send song load requests any more this session." : " can send song load requests again."));
+            Msg.Log("mp3together: " + Notify.DescribePlayer(target.playerId) + (block ? " can't send song load requests anymore." : " can send song load requests again."));
         }
         private static void Reply(knetid? requester, string text) {
             if (requester.HasValue) Notify.AlertTo(requester.Value, "[MP3Together] " + text);
             else Msg.Log("mp3together: " + text);
         }
-        internal static void RunMuteRequest(string[] args, bool byId) {
-            bool? value;
-            ScavPlayer target = Target(args, byId ? "MP3mute request ID <ID>" : "MP3mute request player <name or id>", false, false, byId, out value);
-            if (target == null) return;
+        internal static void AskHostToMute(ScavPlayer target) {
             ushort id = (ushort)target.playerId;
             if (Krok.IsServer) {
                 HandleRequest(null, id);
                 return;
             }
             if (HostPluginCheck.CurrentStatus != HostPluginCheck.Status.Confirmed) {
-                Msg.Error("mp3together: the host has not answered as an MP3Together host yet, open the MP3 menu and try again.");
+                Msg.Error("mp3together: Host ignored you, open the MP3 menu and try again.");
                 return;
             }
             if (HostPluginCheck.HostProtocol < 6) {
-                Msg.Error("mp3together: the host's MP3Together is too old for mute requests.");
+                Msg.Error("mp3together: the host's MP3Together is old for mute requests.");
                 return;
             }
             float now = Time.unscaledTime;
             if (now - lastSentAt < REQUEST_COOLDOWN_SECONDS) {
-                Msg.Error("mp3together: wait a few seconds before the next mute request.");
+                Msg.Error("mp3together: Wait for a new mute request.");
                 return;
             }
             lastSentAt = now;
@@ -912,111 +834,66 @@ namespace MP3Together {
             writer.Put(id);
             var dm = DeliveryMethod.ReliableOrdered;
             Net.Client_Send(in dm, in writer);
-            Msg.Log("mp3together: asked the host to mute " + Notify.DescribePlayer(target.playerId) + ".");
+            Msg.Log("mp3together: request sent to mute " + Notify.DescribePlayer(target.playerId) + ".");
         }
         private static void Resolve(PendingMute p, bool accept) {
             if (!pendingMutes.Remove(p)) return;
+            RefreshHints();
             PendingPromptUI.Close(p.Prompt);
             if (accept) {
                 ApplyMute(p.Target, true);
                 Reply(p.RequesterId, p.Name + " is muted.");
             } else {
-                Reply(p.RequesterId, "the host rejected the request to mute " + p.Name + ".");
+                Reply(p.RequesterId, "Host rejected the request to mute " + p.Name + ".");
             }
         }
-        private static void RunPending(string[] args) {
-            if (!Krok.IsServer) {
-                Msg.Error("mp3together: this command works only for the host of a running session.");
+        internal static void ListPending() {
+            if (pendingMutes.Count == 0) {
+                Msg.Log("mp3together: no pending mute request.");
                 return;
             }
-            string sub = args.Length > 2 ? args[2].ToLowerInvariant() : "";
-            if (sub == "list") {
-                if (pendingMutes.Count == 0) {
-                    Msg.Log("mp3together: no pending mute request.");
-                    return;
-                }
-                float now = Time.unscaledTime;
-                foreach (PendingMute p in pendingMutes) Msg.Log("mp3together: pending " + p.Id + ": " + (p.RequesterId.HasValue ? Notify.DescribePlayer(p.RequesterId.Value) : "the host") + " asks to mute " + p.Name + " (" + (now - p.At).ToString("F0") + "s ago)");
-                return;
-            }
-            string choice = args.Length > 3 ? args[3].ToLowerInvariant() : "";
-            int id;
-            if (!int.TryParse(sub, out id) || (choice != "accept" && choice != "reject")) {
-                Msg.Log("mp3together: usage: MP3mute pending list, MP3mute pending <pending ID> [accept|reject]");
-                return;
-            }
+            float now = Time.unscaledTime;
+            foreach (PendingMute p in pendingMutes) Msg.Log("mp3together: pending " + p.Id + ": " + (p.RequesterId.HasValue ? Notify.DescribePlayer(p.RequesterId.Value) : "the host") + " asks to mute " + p.Name + " (" + (now - p.At).ToString("F0") + "s ago)");
+        }
+        internal static void AnswerPending(int id, bool accept) {
             PendingMute found = null;
             foreach (PendingMute p in pendingMutes) {
                 if (p.Id == id) found = p;
             }
             if (found == null) {
-                Msg.Error("mp3together: no pending mute request with the ID " + id + ".");
+                Msg.Error("mp3together: invalid id.");
                 return;
             }
-            Resolve(found, choice == "accept");
+            Resolve(found, accept);
         }
-        private static bool Split(string[] args, int modeIndex, string usage, out string[] rest, out bool byId) {
-            rest = null;
-            byId = false;
-            string mode = args != null && args.Length > modeIndex ? args[modeIndex].ToLowerInvariant() : "";
-            if ((mode != "player" && mode != "id") || args.Length <= modeIndex + 1) {
-                Msg.Log("mp3together: usage: " + usage);
-                return false;
-            }
-            byId = mode == "id";
-            var list = new List<string> { args[0] };
-            for (int i = modeIndex + 1; i < args.Length; i++) list.Add(args[i]);
-            rest = list.ToArray();
-            return true;
-        }
-        internal static void RunCommand(string[] args) {
-            string action = args != null && args.Length > 1 ? args[1].ToLowerInvariant() : "";
-            string[] rest;
-            bool byId;
-            if (action == "mute") {
-                if (Split(args, 2, "MP3mute mute [player|ID] <target> [true|false]", out rest, out byId)) RunMute(rest, byId);
-            } else if (action == "load") {
-                if (Split(args, 2, "MP3mute load [player|ID] <target> [true|false]", out rest, out byId)) RunMuteSongLoad(rest, byId);
-            } else if (action == "request") {
-                if (Split(args, 2, "MP3mute request [player|ID] <target>", out rest, out byId)) RunMuteRequest(rest, byId);
-            } else if (action == "pending") {
-                RunPending(args);
-            } else {
-                Msg.Log("mp3together: usage: MP3mute mute|load|request [player|ID] <target> [true|false], MP3mute pending list, MP3mute pending <pending ID> [accept|reject]");
-            }
-        }
-        internal static void RunStop(string[] args) {
-            string[] rest;
-            bool byId;
-            if (!Split(args, 1, "MP3stop [player|ID] <target player>", out rest, out byId)) return;
-            bool? value;
-            ScavPlayer target = Target(rest, "MP3stop [player|ID] <target player>", false, true, byId, out value);
-            if (target == null) return;
+        internal static void StopPlayer(ScavPlayer target) {
             ushort id = (ushort)target.playerId;
             int dropped = Patch_RegisterServerReceivers.DropTransfersFrom(id, Protocol.REJECT_STOPPED, "the host stopped the player's song");
             int stopped = Patch_RegisterServerReceivers.StopStartedBy(id);
             Msg.Log("mp3together: " + Notify.DescribePlayer(target.playerId) + ": stopped " + stopped + " song(s), dropped " + dropped + " transfer(s).");
             if (dropped + stopped > 0) Notify.AlertTo(target.playerId, "[MP3Together] The host stopped your song.");
         }
+        private static void RefreshHints() {
+            var hints = MP3Console.PendingIdHints;
+            hints.Clear();
+            hints.Add("list");
+            foreach (PendingMute p in pendingMutes) hints.Add(p.Id.ToString());
+        }
         internal static void HandleRequest(knetid? requester, ushort targetId) {
             int key = requester.HasValue ? (int)(ushort)requester.Value : HOST_KEY;
             float now = Time.unscaledTime;
             float last;
             if (requestAt.TryGetValue(key, out last) && now - last < REQUEST_COOLDOWN_SECONDS) {
-                Reply(requester, "wait a few seconds before the next mute request.");
+                Reply(requester, "wait before the next mute request.");
                 return;
             }
             ScavPlayer target;
             if (!ScavPlayer.TryGetPlayerFromClientId((knetid)targetId, out target) || target == null) {
-                Reply(requester, "that player is not in the session.");
+                Reply(requester, "Who is this?");
                 return;
             }
-            if (target.IsLocal) {
-                Reply(requester, "the host can't be muted.");
-                return;
-            }
-            if (requester.HasValue && (ushort)requester.Value == targetId) {
-                Reply(requester, "you can't ask to mute yourself.");
+            if (target.IsLocal && requester.HasValue) {
+                Reply(requester, "That's Host.");
                 return;
             }
             string name = Notify.DescribePlayer(target.playerId);
@@ -1035,12 +912,14 @@ namespace MP3Together {
                 PendingPromptUI.Close(pendingMutes[0].Prompt);
                 pendingMutes.RemoveAt(0);
             }
+            RefreshHints();
             requestAt[key] = now;
             var pending = new PendingMute { Id = nextPendingId++, Key = promptKey, Requester = key, RequesterId = requester, Target = target, Name = name, At = now };
             pendingMutes.Add(pending);
+            RefreshHints();
             string who = requester.HasValue ? Notify.DescribePlayer(requester.Value) : "The host";
-            Msg.Log("mp3together: " + who + " asks to mute " + name + " (pending " + pending.Id + ") - answer the prompt or type MP3mute pending " + pending.Id + " [accept|reject].");
-            pending.Prompt = PendingPromptUI.ShowChoice(who + " asks to mute " + name + ". Mute them?", delegate () {
+            Msg.Log("mp3together: " + who + " asks to mute " + name + " (pending " + pending.Id + ").");
+            pending.Prompt = PendingPromptUI.ShowChoice(who + " asks to mute " + name + ".", delegate () {
                 Resolve(pending, true);
             }, delegate () {
                 Resolve(pending, false);
@@ -1090,20 +969,12 @@ namespace MP3Together {
             float now = Time.unscaledTime;
             if (now - Patch_RegisterClientReceivers.lastRequestAt < Protocol.REQUEST_COOLDOWN_SECONDS) return;
             Patch_RegisterClientReceivers.lastRequestAt = now;
-            MP3TogetherPlugin.SendPendingRequest(true);
+            MP3Controller.SendPendingRequest(true);
         }
         private static void ClientRequestOnOpen() {
             if (Patch_GateNativeMusicListRequest.ClientApproved) return;
             if (HostPluginCheck.CurrentStatus == HostPluginCheck.Status.Confirmed) SendClientRequest();
             else if (HostPluginCheck.CurrentStatus == HostPluginCheck.Status.Unknown) Patch_RegisterClientReceivers.requestWaiting = true;
-        }
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void Mute(string[] args) {
-            MuteList.RunCommand(args);
-        }
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void Stop(string[] args) {
-            MuteList.RunStop(args);
         }
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static int CleanHostClips() {
@@ -1115,23 +986,6 @@ namespace MP3Together {
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static int CleanHostTransfers() {
             return Patch_RegisterServerReceivers.SweepIdle(Protocol.CLEANUP_IDLE_SECONDS);
-        }
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static void Load(string[] args) {
-            string sub = args != null && args.Length > 1 ? args[1].ToLowerInvariant() : "";
-            if (sub == "request") RequestLoad();
-            else if (sub == "pending") LoadPending(args);
-            else Msg.Log("mp3together: usage: MP3load request, MP3load pending [accept/reject]");
-        }
-        private static void LoadPending(string[] args) {
-            if (Net.IsRunning && Net.IsClient) {
-                Msg.Error("mp3together: this command works only for the host or a solo player.");
-                return;
-            }
-            string choice = args != null && args.Length > 2 ? args[2].ToLowerInvariant() : "";
-            if (choice == "accept") Patch_RegisterServerReceivers.AcceptPendingRequest();
-            else if (choice == "reject") Patch_RegisterServerReceivers.RejectPendingRequest();
-            else Msg.Log("mp3together: usage: MP3load pending [accept/reject]");
         }
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void OnMenuOpened() {
@@ -1151,12 +1005,12 @@ namespace MP3Together {
         internal static void RequestLoad() {
             if (Net.IsRunning && Net.IsClient) {
                 if (HostPluginCheck.CurrentStatus == HostPluginCheck.Status.Missing) {
-                    Msg.Error("mp3together: the host doesn't have MP3Together, there is nothing to ask.");
+                    Msg.Error("mp3together: MP3load - Who are you asking?");
                     return;
                 }
                 Patch_RegisterClientReceivers.lastRequestAt = Time.unscaledTime;
-                MP3TogetherPlugin.SendPendingRequest(false);
-                Msg.Log(Patch_GateNativeMusicListRequest.ClientApproved ? "mp3together: MP3load - the host approved you before, asked it to refresh the music list." : "mp3together: MP3load - sent pending request to host.");
+                MP3Controller.SendPendingRequest(false);
+                Msg.Log(Patch_GateNativeMusicListRequest.ClientApproved ? "mp3together: MP3load - the host approved you before.." : "mp3together: MP3load - sent pending request to host.");
             } else {
                 Patch_RegisterServerReceivers.Server_HandleLoadRequest(null);
             }
@@ -1198,12 +1052,12 @@ namespace MP3Together {
             if (Net.IsClient) {
                 SyncInfo syncInfo;
                 if (NetObjectRegistry.TryGetSyncInfoOrRegister((Component)itemObj, out syncInfo)) {
-                    var writer = Net.CreateWriter((byte)NetmsgId.SERVER_MP3PlayCustomMusic);
+                    var writer = Net.CreateWriter(Patch_GateNativeMusicListRequest.NATIVE_MSG_PLAY_CUSTOM_MUSIC);
                     writer.Put(index);
                     writer.Put(syncInfo.syncId);
                     var dm = DeliveryMethod.ReliableUnordered;
                     Net.Client_Send(in dm, in writer);
-                    MP3TogetherPlugin.Debug.Trace("PlayBaseSelectionWithoutExit", "multiplayer client - sent native play-request msg 10137 index=" + index + " syncId=" + syncInfo.syncId);
+                    MP3TogetherPlugin.Debug.Trace("PlayBaseSelectionWithoutExit", "multiplayer client - sent native play-request msg " + Patch_GateNativeMusicListRequest.NATIVE_MSG_PLAY_CUSTOM_MUSIC + " index=" + index + " syncId=" + syncInfo.syncId);
                 } else {
                     MP3TogetherPlugin.Debug.Trace("PlayBaseSelectionWithoutExit", "multiplayer client - mp3 player not registered, cannot send play request");
                 }

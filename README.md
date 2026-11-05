@@ -10,7 +10,7 @@ Major part of the mod still work without CasualtiesMP.
 Client can't play their music in Host server.
 
 ### What will this mod do?
-Let Client play their own music, alongside unesserccery features.
+Let Client play their own music, alongside unesserccery features like mute someone music, and couple additional buttons.
 
 ### Installation
 Extract MP3Together folder, place it into "...\BepInEx\plugins\" folder.

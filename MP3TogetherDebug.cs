@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -416,43 +416,40 @@ namespace MP3Together {
     }
     internal static class MP3TogetherCommands {
         private static Harmony runtimeHarmony;
-        internal static void RegisterAll() {
-            ConsoleCommands.Add("MP3debugMode", "MP3Together - turn DebugLogging on or off for this game session. It overrides the DebugLogging config until the game closes or the config is edited. Usage: MP3debugMode [true|false|config]. Without a value it flips the current state. config drops the override and uses the config value again.", delegate (string[] splited) {
-                string arg = splited != null && splited.Length > 1 ? splited[1].ToLowerInvariant() : "";
-                if (arg.Length == 0) SetSessionDebug(!MP3TogetherPlugin.DebugLogging);
-                else if (arg == "true" || arg == "on" || arg == "1") SetSessionDebug(true);
-                else if (arg == "false" || arg == "off" || arg == "0") SetSessionDebug(false);
-                else if (arg == "config") SetSessionDebug(null);
-                else SayError("mp3together: usage: MP3debugMode [true|false|config]");
-            }, new ValueTuple<string, string>("bool", "optional, true or false overrides the config for this session, config drops the override, empty flips it"));
-            ConsoleCommands.Add("MP3debugProbe", "MP3Together - turn the stream probes on or off (server and client stream logs, encode counts). They run only while DebugLogging is on. Usage: MP3debugProbe [true|false]. Without a value it flips.", delegate (string[] splited) {
-                if (!Active()) return;
-                bool on = !MP3TogetherPlugin.StreamProbeOn;
-                string arg = splited != null && splited.Length > 1 ? splited[1].ToLowerInvariant() : "";
-                if (arg == "on" || arg == "true" || arg == "1") on = true;
-                else if (arg == "off" || arg == "false" || arg == "0") on = false;
-                MP3TogetherPlugin.StreamProbeOn = on;
-                Sync();
-                Say(StatusText());
-            }, new ValueTuple<string, string>("bool", "optional, true turns the stream probes on, false turns them off, empty flips it"));
-            ConsoleCommands.Add("MP3debug", "MP3Together - debug dumps. Usage: MP3debug [audio|clips|status|total|state]. status prints the debug state and works while DebugLogging is off. The others need DebugLogging on: audio dumps the client stream audio state, clips lists the loaded song clips and who holds them, total prints the session and overall totals, state dumps the plugin state.", delegate (string[] splited) {
-                string what = splited != null && splited.Length > 1 ? splited[1].ToLowerInvariant() : "";
-                if (what == "status") {
-                    Say(StatusText());
-                } else if (what == "audio") {
-                    if (!Krok.Installed) SayError("mp3together: MP3debug audio needs CasualtiesMP.");
-                    else if (Active()) StreamProbeState.DumpClientAudio("MP3debug audio");
-                } else if (what == "clips") {
-                    if (Active()) StreamProbeState.DumpLoadedClips("MP3debug clips");
-                } else if (what == "total") {
-                    if (Active()) MP3TogetherPlugin.Debug.TotalsSummary("MP3debug total");
-                } else if (what == "state") {
-                    if (Active()) MP3TogetherPlugin.DumpState();
-                } else {
-                    SayError("mp3together: usage: MP3debug [audio|clips|status|total|state]");
-                }
-            }, new ValueTuple<string, string>("mode", "audio, clips, status, total or state"));
+        internal static void ModeCommand(string[] splited) {
+            string arg = splited != null && splited.Length > 1 ? splited[1].ToLowerInvariant() : "";
+            if (arg.Length == 0) SetSessionDebug(!MP3TogetherPlugin.DebugLogging);
+            else if (arg == "true" || arg == "on" || arg == "1") SetSessionDebug(true);
+            else if (arg == "false" || arg == "off" || arg == "0") SetSessionDebug(false);
+            else if (arg == "config") SetSessionDebug(null);
+            else SayError("mp3together: usage: MP3debugMode [true|false|config]");
+        }
+        internal static void ProbeCommand(string[] splited) {
+            if (!Active()) return;
+            bool on = !MP3TogetherPlugin.StreamProbeOn;
+            string arg = splited != null && splited.Length > 1 ? splited[1].ToLowerInvariant() : "";
+            if (arg == "on" || arg == "true" || arg == "1") on = true;
+            else if (arg == "off" || arg == "false" || arg == "0") on = false;
+            MP3TogetherPlugin.StreamProbeOn = on;
             Sync();
+            Say(StatusText());
+        }
+        internal static void DebugCommand(string[] splited) {
+            string what = splited != null && splited.Length > 1 ? splited[1].ToLowerInvariant() : "";
+            if (what == "status") {
+                Say(StatusText());
+            } else if (what == "audio") {
+                if (!Krok.Installed) SayError("mp3together: MP3debug audio needs CasualtiesMP.");
+                else if (Active()) StreamProbeState.DumpClientAudio("MP3debug audio");
+            } else if (what == "clips") {
+                if (Active()) StreamProbeState.DumpLoadedClips("MP3debug clips");
+            } else if (what == "total") {
+                if (Active()) MP3TogetherPlugin.Debug.TotalsSummary("MP3debug total");
+            } else if (what == "state") {
+                if (Active()) MP3TogetherPlugin.DumpState();
+            } else {
+                SayError("mp3together: usage: MP3debug [audio|clips|status|total|state]");
+            }
         }
         internal static void Sync() {
             if (MP3TogetherPlugin.DebugLogging) {

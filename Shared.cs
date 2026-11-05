@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -113,7 +113,7 @@ namespace MP3Together {
             if (CurrentStatus == Status.Unknown) {
                 if (TryApplyNonClientState(libDropdown)) yield break;
                 CurrentStatus = Status.Missing;
-                Msg.Error("mp3together: Host doesn't have this plugin - custom music can't be sent.");
+                Msg.Error("mp3together: Host is missing MP3Together, custom music can't be sent.");
                 LocalLibraryUI.SetDropdownHostMissingText(libDropdown, true);
                 LocalLibraryUI.SetHostGateEnabled(false);
             }
@@ -137,7 +137,7 @@ namespace MP3Together {
         internal const string GUID = "CasualtiesMP";
         internal static bool Installed;
         private static readonly HashSet<string> OnlyWithKrok = new HashSet<string> {
-            "Patch_RegisterServerReceivers", "Patch_RegisterClientReceivers", "Patch_EnsureBaseBeforeListRequest", "Patch_BypassForceLoadMusic", "Patch_GateNativeMusicListRequest", "PendingPromptUI", "MuteList", "Patch_MutePlayRequest",
+            "Patch_RegisterServerReceivers", "Patch_RegisterClientReceivers", "Patch_EnsureBaseBeforeListRequest", "Patch_BypassForceLoadMusic", "Patch_GateNativeMusicListRequest", "PendingPromptUI", "MuteList", "Patch_MutePlayRequest", "MP3ConsoleKrok",
             "Transfer", "NetHandlers", "Notify", "KrokBridge", "KrokNet", "HostPlayback", "UpdatePrompts",
             "Patch_OpusEncodeFailure", "Patch_OpusDecodeFailure", "VolumeBars", "InstanceVolume", "StreamProbeState", "Patch_DebugServerStreamProbe", "Patch_DebugServerLateUpdateErrors",
             "Patch_DebugEncodeProbe", "Patch_DebugClientStreamProbe"
@@ -186,8 +186,8 @@ namespace MP3Together {
     }
     internal static class ConsoleCommands {
         internal static bool Ready { get { return ConsoleScript.Commands.Count > 0; } }
-        internal static void Add(string name, string help, Action<string[]> run, params ValueTuple<string, string>[] arguments) {
-            ConsoleScript.Commands.Add(new Command(name, help, delegate (string[] args) { run(args); }, null, arguments ?? Array.Empty<ValueTuple<string, string>>()));
+        internal static void Add(string name, string help, Action<string[]> run, Dictionary<int, List<string>> autofill, params ValueTuple<string, string>[] arguments) {
+            ConsoleScript.Commands.Add(new Command(name, help, delegate (string[] args) { run(args); }, autofill, arguments ?? Array.Empty<ValueTuple<string, string>>()));
         }
     }
     internal static class ConsoleOut {
@@ -224,7 +224,7 @@ namespace MP3Together {
             int temp = DecoderHandler.SweepTempFiles(false);
             Resources.UnloadUnusedAssets();
             long after = GC.GetTotalMemory(true);
-            ConsoleOut.Info("mp3together: MP3cleanMemory - freed " + loaded + " loaded song clips (about " + Mb(loadedBytes) + " decoded), " + clips + " finished or unused host clips, " + transfers + " stalled transfers, " + temp + " old temp files. Kept: the resend copies of sent songs and the custommusic_Client copies. Managed memory " + Mb(before) + " -> " + Mb(after) + ". Unity is unloading unused assets.");
+            ConsoleOut.Info("mp3together: MP3cleanMemory - freed " + loaded + " loaded song clips (about " + Mb(loadedBytes) + " decoded), " + clips + " finished or unused host clips, " + transfers + " stalled transfers, " + temp + " old temp files. Managed memory " + Mb(before) + " -> " + Mb(after) + ". Unity is unloading unused assets.");
         }
     }
     internal static class SendLimiter {

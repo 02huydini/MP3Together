@@ -20,12 +20,12 @@ using Together;
 namespace MP3Together {
     internal static class UpdaterConfig {
         public const string RELEASE_URL = "https://api.github.com/repos/02huydini/MP3Together/releases/latest";
-        public const string PLUGIN_VERSION = "0.1";
+        public const string PLUGIN_VERSION = "0.2";
         public const string TAG = "MP3Together";
         public const string FOLDER_NAME = "MP3Together";
         public const string DLL_NAME = "MP3Together.dll";
         public const string GITHUB_URL = "https://github.com/02huydini/MP3Together/releases/latest";
-        public const string NEXUS_URL = "https://www.nexusmods.com/games/scavprototype/mods/850";
+        public const string NEXUS_URL = "https://www.nexusmods.com/scavprototype/mods/850";
     }
     internal sealed class UpdateFiles {
         private readonly string dllPath;
@@ -206,7 +206,7 @@ namespace MP3Together {
         }
         internal static string SetAuto(bool enabled) {
             if (autoUpdate != null) autoUpdate.Value = enabled;
-            return enabled ? "auto-update is on." : "auto-update is off, you'll get a prompt.";
+            return enabled ? "auto-update is on." : "auto-update is off.";
         }
         internal static void BindConfig(ConfigFile config) {
             var oldDefinition = new ConfigDefinition("Updater", "AutoUpdate");
@@ -222,14 +222,14 @@ namespace MP3Together {
                     orphans.Remove(oldDefinition);
                 }
             } catch (Exception) { }
-            autoUpdate = config.Bind(newDefinition, initial, new ConfigDescription("On: Download and install every newest version automatically. Off: Nothing is installed, you will get a prompt once for each new version in the main menu and install it yourself."));
-            skippedVersion = config.Bind("Updater", "SkippedVersion", "", "The newest version you already answered the prompt for. You are not asked again for it.");
-            revertRequested = config.Bind("Updater", "RevertToOriginal", false, "Set back to the original installed version. A permanent copy of it is kept in the plugins MP3Together folder as MP3Together.dll.orig.");
-            installedVersion = config.Bind("Updater", "InstalledVersion", "", "Kept by the updater, do not edit. The version the updater last installed or started.");
-            installedStatus = config.Bind("Updater", "InstalledStatus", "none", "Kept by the updater, do not edit. none, trial, healthy, pinned or failed.");
-            failedStarts = config.Bind("Updater", "FailedStarts", 0, "Kept by the updater, do not edit. Starts of a new version that did not finish starting.");
-            originalVersion = config.Bind("Updater", "OriginalVersion", "", "Kept by the updater, do not edit. The version of MP3Together.dll.orig.");
-            originalHash = config.Bind("Updater", "OriginalSha256", "", "Kept by the updater, do not edit. Checksum of MP3Together.dll.orig.");
+            autoUpdate = config.Bind(newDefinition, initial, new ConfigDescription(""));
+            skippedVersion = config.Bind("Updater", "SkippedVersion", "", "The skipped newest version.");
+            revertRequested = config.Bind("Updater", "RevertToOriginal", false, "Set back to original installed version.");
+            installedVersion = config.Bind("Updater", "InstalledVersion", "", "Installed version.");
+            installedStatus = config.Bind("Updater", "InstalledStatus", "none", "none, trial, healthy, pinned or failed.");
+            failedStarts = config.Bind("Updater", "FailedStarts", 0, "Starts count for new version.");
+            originalVersion = config.Bind("Updater", "OriginalVersion", "", "The version of MP3Together.dll.orig.");
+            originalHash = config.Bind("Updater", "OriginalSha256", "", "Checksum of MP3Together.dll.orig.");
             revertRequested.SettingChanged += delegate (object sender, EventArgs args) {
                 if (revertRequested.Value) RunRevertRequest();
             };
@@ -301,7 +301,7 @@ namespace MP3Together {
             if (Files.BackupOriginal(out hash, out error)) {
                 originalVersion.Value = UpdaterConfig.PLUGIN_VERSION;
                 originalHash.Value = hash;
-                log.LogInfo(tag + "kept a permanent copy of the version you installed (" + UpdaterConfig.PLUGIN_VERSION + ") as " + Path.GetFileName(Files.OriginalPath) + ". Type MP3version revert in the console to come back to it.");
+                log.LogInfo(tag + "permanent copy of the version you installed (" + UpdaterConfig.PLUGIN_VERSION + ") as " + Path.GetFileName(Files.OriginalPath) + ".");
             } else if (error != null) {
                 log.LogWarning(tag + "couldn't keep a copy of the installed version: " + error);
             } else if (Files.HasOriginal && string.IsNullOrEmpty(originalVersion.Value)) {
@@ -309,7 +309,7 @@ namespace MP3Together {
             }
             if (!Files.HasOriginal) return;
             string actual;
-            if (!Files.VerifyOriginal(originalHash.Value, out actual, out error)) log.LogError(tag + "your saved original version " + originalVersion.Value + " is damaged: " + error + ". MP3version revert will not use it.");
+            if (!Files.VerifyOriginal(originalHash.Value, out actual, out error)) log.LogError(tag + "your saved original version " + originalVersion.Value + " is damaged: " + error + ".");
             else if (string.IsNullOrEmpty(originalHash.Value)) originalHash.Value = actual;
         }
         public static void ApplyPendingIfAny(ManualLogSource log) {
@@ -364,13 +364,13 @@ namespace MP3Together {
             if (!TryReadOriginal(out data, out version, out problem)) return Fail(log, problem);
             SetAuto(false);
             if (skippedVersion != null) skippedVersion.Value = "";
-            if (UpdateFiles.SameVersion(version, UpdaterConfig.PLUGIN_VERSION) && !swappedThisSession && !File.Exists(Files.NewPath)) return Info("you are on your original version " + version + ". Auto-update is off.");
+            if (UpdateFiles.SameVersion(version, UpdaterConfig.PLUGIN_VERSION) && !swappedThisSession && !File.Exists(Files.NewPath)) return Info("you are on original version " + version + ".");
             string error;
             bool applied;
             int result = InstallGuarded(log, data, version, "pinned", out error, out applied);
             if (result == 0) return Fail(log, "couldn't go back to " + version + ": " + error);
             RevertedThisSession = true;
-            return Info("going back to your original version " + version + " at the next launch. Auto-update is off, type MP3version check when you want a newer version.");
+            return Info("going back to your original version " + version + " at the next launch.");
         }
         internal static bool RollBack(ManualLogSource log, string reason) {
             string tag = "[" + UpdaterConfig.TAG + "] ";
@@ -381,7 +381,7 @@ namespace MP3Together {
                 return false;
             }
             if (UpdateFiles.SameVersion(version, UpdaterConfig.PLUGIN_VERSION)) {
-                log.LogError(tag + reason + " but this already is the original version, there is nothing earlier to go back to.");
+                log.LogError(tag + reason + "This is the original version.");
                 return false;
             }
             string error;
@@ -394,7 +394,7 @@ namespace MP3Together {
             SetAuto(false);
             if (skippedVersion != null) skippedVersion.Value = "";
             RevertedThisSession = true;
-            StartupGuard.Notice = "MP3Together " + UpdaterConfig.PLUGIN_VERSION + " " + reason + ", so it is going back to the original version " + version + ". It is " + (result == 2 ? "active" : "queued") + " after the next launch and MP3Together is switched off until then. Auto-update is off, type MP3version check when you want to see the newest version.";
+            StartupGuard.Notice = "MP3Together " + UpdaterConfig.PLUGIN_VERSION + " " + reason + ", going back to the original version " + version + " (It's " + (result == 2 ? "active" : "queued") + ").";
             log.LogError(tag + StartupGuard.Notice);
             return true;
         }
@@ -469,7 +469,7 @@ namespace MP3Together {
                 log.LogInfo("[" + tag + "] you already answered the prompt for " + latest.Version + ", not asking again.");
                 yield break;
             }
-            MP3TogetherPlugin.Instance.StartCoroutine(ShowVersionPrompt(log, "MP3Together " + latest.Version + " is out, you have " + UpdaterConfig.PLUGIN_VERSION + ". Auto-update is off, so install it yourself from Github or Nexus.", latest.Version, true));
+            MP3TogetherPlugin.Instance.StartCoroutine(ShowVersionPrompt(log, "MP3Together " + latest.Version + " is here.", latest.Version, true));
         }
         internal static IEnumerator ManualCheck(ManualLogSource log) {
             var latest = new LatestResult();
@@ -508,7 +508,7 @@ namespace MP3Together {
                         Fail(log, "failed to save update " + remoteVersion + ": " + error);
                         yield break;
                     }
-                    if (applied) Note(log, "update " + remoteVersion + " installed, active after the next launch. If it fails to start twice, MP3Together goes back to your original version by itself.");
+                    if (applied) Note(log, "update " + remoteVersion + " installed, active after the next launch (If it fails to start twice, MP3Together goes back to your original version by itself).");
                     else Note(log, "update " + remoteVersion + " downloaded, will be applied on the next launch." + (error != null ? " (" + error + ")" : ""));
                 }
             } finally {
@@ -522,7 +522,7 @@ namespace MP3Together {
             try {
                 Application.OpenURL(url);
             } catch (Exception) {
-                Fail(log, "couldn't open the page, copy this link: " + url);
+                Fail(log, "couldn't open the page, use this instead: " + url);
             }
         }
         internal static IEnumerator ShowVersionPrompt(ManualLogSource log, string text, string confirmVersion, bool onlyInMainMenu, bool manual = false) {

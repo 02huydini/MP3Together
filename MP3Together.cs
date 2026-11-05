@@ -1,6 +1,4 @@
 ﻿using System;
-using System.Collections;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -11,7 +9,6 @@ using BepInEx.Logging;
 using HarmonyLib;
 using LiteNetLib;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 using Together;
 
 namespace MP3Together {
@@ -74,7 +71,6 @@ namespace MP3Together {
         internal static ManualLogSource Log;
         internal static MP3TogetherPlugin Instance;
         internal static MP3TogetherLog Debug = new MP3TogetherLog();
-        private static readonly ConcurrentQueue<Action> mainThreadQueue = new ConcurrentQueue<Action>();
         internal static ConfigEntry<bool> DebugMode;
         internal static ConfigEntry<bool> AutoLoadMusic;
         internal static ConfigEntry<bool> AutoRequestMusic;
@@ -82,7 +78,6 @@ namespace MP3Together {
         internal static ConfigEntry<float> UIVerticalOffset;
         internal static ConfigEntry<bool> UIOnTop;
         internal static ConfigEntry<bool> ColoredButtons;
-        private static float nextSweep;
         internal static bool? DebugOverride;
         internal static bool StreamProbeOn;
         internal static bool DebugLogging { get { return DebugOverride.HasValue ? DebugOverride.Value : (DebugMode != null && DebugMode.Value); } }
@@ -99,7 +94,7 @@ namespace MP3Together {
             Log = Logger;
             Instance = this;
             Krok.Installed = DetectKrok();
-            if (!Krok.Installed) Log.LogInfo("mp3together: CasualtiesMP not found, running without it: the library dropdown and Browse load songs into the game music list and play them locally.");
+            if (!Krok.Installed) Log.LogInfo("mp3together: CasualtiesMP not found, only the library dropdown and Browse load songs into the game music list and play them locally.");
             try {
                 AwakeCore();
             } catch (Exception e) {
@@ -108,13 +103,13 @@ namespace MP3Together {
             }
         }
         private void AwakeCore() {
-            DebugMode = Config.Bind("General", "DebugLogging", false, "Turns on the debug logger, the stream probes and the debug commands. The debug code is always in the dll, this switch decides whether it runs.");
-            AutoLoadMusic = Config.Bind("General", "AutoLoadMusic", false, "Bypass pending system: the device music folder loads without the accept or reject prompt.");
-            AutoRequestMusic = Config.Bind("General", "AutoRequestMusic", true, "Host or solo: show the accept or reject prompt by itself when a session starts and when the MP3 menu opens. A client always sends its load request when it opens the MP3 menu.");
-            CopyLocal = Config.Bind("General", "CopyLocal", false, "Host: On keeps a copy of every song a client sends in plugins/MP3Together/custommusic_Client. Off keeps nothing. Either way, a song that already is in that folder (same file name and size) is played from the file and the client does not send it again.");
+            DebugMode = Config.Bind("General", "DebugLogging", false, "Debug mode.");
+            AutoLoadMusic = Config.Bind("General", "AutoLoadMusic", false, "Bypass pending system.");
+            AutoRequestMusic = Config.Bind("General", "AutoRequestMusic", true, "Host only: Always receive pending request when server start, or when Client open MP3Menu");
+            CopyLocal = Config.Bind("General", "CopyLocal", false, "Host only: Keep a Client music copy in MP3Together/custommusic_Client");
             UIOnTop = Config.Bind("UI", "UIOnTop", false, "Stick your UI to the ceiling.");
-            ColoredButtons = Config.Bind("UI", "ColoredButtons", false, "Give Stop, Pause buttons red, orange background tints.");
-            UIVerticalOffset = Config.Bind("UI", "UIVerticalOffset", 80f, "Shifts the menu downward. Should only be used if your UI is broken.");
+            ColoredButtons = Config.Bind("UI", "ColoredButtons", false, "Give Stop, Pause buttons red, orange background shades.");
+            UIVerticalOffset = Config.Bind("UI", "UIVerticalOffset", 80f, "Shifts the menu downward, should only be used if your UI mismatched.");
             Updater.BindConfig(Config);
             DebugMode.SettingChanged += delegate (object sender, EventArgs args) {
                 DebugOverride = null;
@@ -129,7 +124,7 @@ namespace MP3Together {
             Updater.ApplyRevertRequestAtStartup(Log);
             if (StartupGuard.SafeMode) {
                 Log.LogError("mp3together: safe mode, the features are switched off for this launch while the earlier version is restored.");
-                StartCoroutine(DeferredRegisterCommands());
+                StartCoroutine(MP3Controller.DeferredRegisterCommands());
                 StartCoroutine(Updater.ShowNotice(Log, StartupGuard.Notice));
                 return;
             }
@@ -151,139 +146,22 @@ namespace MP3Together {
             MissingFiles.CheckStartup();
             if (StartupGuard.SafeMode) {
                 Log.LogError("mp3together: safe mode, a core patch failed and the earlier version is being restored.");
-                StartCoroutine(DeferredRegisterCommands());
+                StartCoroutine(MP3Controller.DeferredRegisterCommands());
                 StartCoroutine(Updater.ShowNotice(Log, StartupGuard.Notice));
                 return;
             }
             StartCoroutine(Updater.CheckForUpdate(Log));
-            StartCoroutine(DeferredRegisterCommands());
+            StartCoroutine(MP3Controller.DeferredRegisterCommands());
             StartCoroutine(StartupGuard.ConfirmHealthy(Log));
         }
         private static void LogPatchedMethods(Harmony harmony) {
             MP3TogetherPlugin.Debug.PatchedMethodsSummary(harmony.GetPatchedMethods().ToList());
         }
-        private IEnumerator DeferredRegisterCommands() {
-            while (!SceneManager.GetActiveScene().isLoaded) yield return null;
-            yield return null;
-            if (!Krok.Installed) {
-                while (!ConsoleCommands.Ready) yield return null;
-            }
-            Guard.Run("register commands", RegisterAll);
-            if (StartupGuard.SafeMode) yield break;
-            if (Krok.Installed) Guard.Run("register network handlers", KrokBridge.RegisterHandlers);
-            Guard.Run("register debug commands", MP3TogetherCommands.RegisterAll);
-        }
-        private static void Add(string name, string help, Action<string[]> run, params ValueTuple<string, string>[] arguments) {
-            try {
-                ConsoleCommands.Add(name, help, run, arguments);
-            } catch (Exception e) {
-                CrashLog.Capture("command " + name, e);
-            }
-        }
-        internal static void RegisterAll() {
-            Add("MP3version", "MP3Together - version and updates. Usage: MP3version [check|status|revert]. check (default) looks for a newer version and shows the update prompt. status prints the version and the updater state. revert goes back to the original installed version at the next launch and turns auto-update off.", delegate (string[] splited) {
-                string what = splited != null && splited.Length > 1 ? splited[1].ToLowerInvariant() : "check";
-                if (what == "status") Updater.Info(Updater.VersionText());
-                else if (what == "check") Instance.StartCoroutine(Updater.ManualCheck(Log));
-                else if (what == "revert") Updater.Revert(Log);
-                else ConsoleOut.Error("mp3together: usage: MP3version [check|status|revert]");
-            }, new ValueTuple<string, string>("action", "optional, check (default), status or revert"));
-            Add("MP3autoUpdate", "MP3Together - turn the auto updater on or off. Usage: MP3autoUpdate [true|false]. Without a value it flips the setting.", delegate (string[] splited) {
-                bool enable = !Updater.AutoEnabled;
-                if (splited != null && splited.Length > 1) {
-                    string arg = splited[1].ToLowerInvariant();
-                    if (arg == "on" || arg == "true" || arg == "1") enable = true;
-                    else if (arg == "off" || arg == "false" || arg == "0") enable = false;
-                }
-                ConsoleOut.Info("mp3together: " + Updater.SetAuto(enable));
-            }, new ValueTuple<string, string>("bool", "optional, true turns the auto updater on, false turns it off, empty flips it"));
-            if (StartupGuard.SafeMode) return;
-            Add("MP3cleanMemory", "MP3Together - frees memory this plugin holds on YOUR PC only, other players are not affected. It frees: song clips you loaded that nothing plays (the playing song and the last played clip stay), finished host clips, host transfers idle for 15 s, temp files older than 5 min, then unloads unused Unity assets. It keeps the resend copies of songs you sent and the custommusic_Client files.", delegate (string[] splited) {
-                MemoryCleaner.Run();
-            });
-            if (!Krok.Installed) return;
-            Add("MP3mute", "MP3Together - mute control. HOST ONLY: MP3mute mute [player|ID] <target> [true|false] mutes or unmutes one player's music (no value flips). MP3mute load [player|ID] <target> [true|false] blocks or allows that player's song load requests for this session. MP3mute request [player|ID] <target> asks the host to mute that player (a host asks itself and gets the prompt). HOST ONLY: MP3mute pending list shows the pending mute requests, MP3mute pending <pending ID> [accept|reject] answers one.", KrokBridge.Mute,
-                new ValueTuple<string, string>("action", "mute, load, request or pending"),
-                new ValueTuple<string, string>("mode", "player or ID (pending: list or the pending ID)"),
-                new ValueTuple<string, string>("player", "name or id of the target player (pending: accept or reject)"),
-                new ValueTuple<string, string>("bool", "optional for mute and load, true applies, false lifts, empty flips"));
-            Add("MP3load", "MP3Together - MP3load request sends a music load request to the host (a host or solo player gets the accept or reject prompt). MP3load pending [accept/reject] (host or solo) answers the pending request.", KrokBridge.Load,
-                new ValueTuple<string, string>("action", "request or pending"),
-                new ValueTuple<string, string>("accept/reject", "for pending: accept loads the music, reject denies it"));
-            Add("MP3stop", "MP3Together - HOST ONLY - stop what one player started: drops their running transfer and stops the song they started on an mp3 player. It does not mute them. Usage: MP3stop [player|ID] <target player>.", KrokBridge.Stop,
-                new ValueTuple<string, string>("mode", "player or ID"),
-                new ValueTuple<string, string>("player", "name or id of the player"));
-        }
-        private static bool wasNetworkRunning;
         public void Update() {
-            if (StartupGuard.SafeMode) return;
-            Action a;
-            while (mainThreadQueue.TryDequeue(out a)) Guard.Run("main thread action", a);
-            if (Krok.Installed) Guard.Run("volume bars", KrokBridge.VolumeTick);
-            bool nowRunning = Krok.IsRunning;
-            if (nowRunning && !wasNetworkRunning) {
-                wasNetworkRunning = true;
-                Guard.Run("session start", delegate () {
-                    HeadlessMusicLoader.ResetMusicStatics();
-                    ResetPerSessionState();
-                });
-            } else if (!nowRunning && wasNetworkRunning) {
-                wasNetworkRunning = false;
-                Guard.Run("session end", delegate () {
-                    HeadlessMusicLoader.ResetMusicStatics();
-                    Debug.SessionEnded("network stopped");
-                });
-            }
-            if (Time.unscaledTime >= nextSweep) {
-                nextSweep = Time.unscaledTime + Protocol.SWEEP_INTERVAL_SECONDS;
-                if (Krok.Installed) Guard.Run("network sweep", KrokBridge.Sweep);
-            }
+            MP3Controller.Tick();
         }
         public void OnDestroy() {
             Debug.SessionEnded("plugin destroyed");
-        }
-        private static void ResetPerSessionState() {
-            Debug.Trace("ResetPerSessionState", "new session detected (network_system_is_running false->true) - resetting per-session state so it doesn't carry over from a previous session in the same game process");
-            HostPluginCheck.ResetForNewSession();
-            Patch_RegisterServerReceivers.ResetForNewSession();
-            Patch_BuildSeparateSongUI.ResetForNewSession();
-            Patch_GateNativeMusicListRequest.ResetForNewSession();
-            HostPlayback.Reset();
-            InstanceVolume.ResetForNewSession();
-            LocalLibraryUI.ResetForNewSession();
-            Patch_RegisterClientReceivers.ResetForNewSession();
-            Debug.SessionStarted();
-            OpusFailure.ReportSessionStart();
-            Instance.StartCoroutine(HostPluginCheck.PingAfterJoin());
-            if (Net.IsServer) {
-                HeadlessMusicLoader.EnsureBaseGamePopulated();
-                if (AutoLoadMusic.Value) {
-                    Log.LogInfo("mp3together: AutoLoadMusic is on - loading device folder music without a prompt");
-                    HeadlessMusicLoader.EnsureDeviceFolderPopulated();
-                } else {
-                    SendPendingRequest(true);
-                }
-            }
-        }
-        internal static void PostHudOnlyStatus(string msg) {
-            Multiplayer.multiplayerStatusMessage = msg;
-            Multiplayer.lastMultiplayerStatusMessageChangeTime = Time.realtimeSinceStartupAsDouble;
-        }
-        internal static void SendPendingRequest(bool automatic) {
-            if (Net.IsServer) {
-                if (automatic && !AutoRequestMusic.Value) {
-                    Log.LogInfo("mp3together: host self launch-trigger skipped - AutoRequestMusic is off");
-                    return;
-                }
-                Log.LogInfo("mp3together: host self-triggered load, automatic=" + automatic);
-                Patch_RegisterServerReceivers.Server_HandleLoadRequest(null);
-            } else {
-                Log.LogInfo("mp3together: sending pending request to host, automatic=" + automatic);
-                var writer = Protocol.Writer(Protocol.MSG_ASK_LOAD);
-                writer.Put(automatic);
-                var dm = DeliveryMethod.ReliableOrdered;
-                Net.Client_Send(in dm, in writer);
-            }
         }
         internal static void DumpState() {
             Debug.StateDump(
@@ -298,11 +176,8 @@ namespace MP3Together {
                 CustomMusicFolder.Scan().Count,
                 LocalLibraryUI.HostGatedControls.Count,
                 LocalLibraryUI.CurrentLibDropdown != null,
-                wasNetworkRunning
+                MP3Controller.WasNetworkRunning
             );
-        }
-        internal static void RunOnMainThread(Action a) {
-            mainThreadQueue.Enqueue(a);
         }
     }
 }

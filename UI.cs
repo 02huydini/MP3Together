@@ -347,7 +347,7 @@ namespace MP3Together {
                 if (Krok.IsServer) KrokBridge.HostStop();
                 else LocalPlayback.Stop();
                 SetSongActive(false);
-                Msg.Log("mp3together: Stop - stopped playback.");
+                Msg.Log("mp3together: Stop - Stopped playback.");
                 return;
             }
             bool cancelled = CancelActiveGlobal();
@@ -356,7 +356,7 @@ namespace MP3Together {
             if (haveId) Patch_InterceptBrowsePlay.StopResend(playerSyncId);
             if (!cancelled && haveId) Patch_InterceptBrowsePlay.SendCancel(playerSyncId);
             SetSongActive(false);
-            Msg.Log(cancelled ? "mp3together: Stop - dropped current transfer." : "mp3together: Stop - asked host to stop playback.");
+            Msg.Log(cancelled ? "mp3together: Stop - dropped current transfer." : "mp3together: Stop - I'm tired of hearing this music.");
         }
         private static void OnStopButtonClicked() {
             StopOrCancel();
@@ -488,11 +488,11 @@ namespace MP3Together {
             }
             string ext = Path.GetExtension(path).ToLowerInvariant();
             if (!PreviewData.IsAllowedExtension(ext)) {
-                Msg.Error("mp3together: unsupported file type " + ext);
+                Msg.Error("mp3together: unsupported file type " + ext + ".");
                 return;
             }
             if (!File.Exists(path)) {
-                Msg.Error("mp3together: couldn't find " + path);
+                Msg.Error("mp3together: couldn't find " + path + ", where is it?");
                 return;
             }
             SetSongActive(true);
@@ -712,7 +712,7 @@ namespace MP3Together {
             MakeButton(parent, "MP3Together_SendButton", origRect, new Vector2(baseX - fourthWidth * 0.5f, baseY), new Vector2(fourthWidth, rowHeight - 4f), new Color(0f, 1f, 1f, 0.85f), "Send", () => {
                 string path;
                 if (!selectedSongFor.TryGetValue(mp3MenuInstance, out path) || string.IsNullOrEmpty(path)) {
-                    Msg.Error("mp3together: pick a song first.");
+                    Msg.Error("mp3together: pick a song.");
                     return;
                 }
                 Patch_InterceptBrowsePlay.SendStagedSong(mp3MenuInstance, path);
@@ -808,7 +808,7 @@ namespace MP3Together {
             lastSourceFor.Remove(mp3MenuInstance);
             lastSourceFor.Add(mp3MenuInstance, "local");
             LocalIsSelected = true;
-            Msg.Log("mp3together: selected " + Path.GetFileName(path) + ", press Play.");
+            Msg.Log("mp3together: staged " + Path.GetFileName(path) + ".");
         }
         public static void Stage(object mp3MenuInstance, string path) {
             selectedSongFor.Remove(mp3MenuInstance);
@@ -836,7 +836,7 @@ namespace MP3Together {
                 lastSourceFor.Remove(mp3MenuInstance);
                 lastSourceFor.Add(mp3MenuInstance, "local");
                 LocalIsSelected = true;
-                Msg.Log("mp3together: staged " + Path.GetFileName(songs[songIndex]) + ", press Play.");
+                Msg.Log("mp3together: staged " + Path.GetFileName(songs[songIndex]) + ".");
             };
             addListener.Invoke(evt, new object[] { handler });
         }
@@ -1096,12 +1096,12 @@ namespace MP3Together {
             var component = (Component)itemObj;
             SyncInfo si;
             if (!NetObjectRegistry.TryGetSyncInfoOrRegister(component, out si)) {
-                Msg.Error("mp3together: mp3 player not registered on network yet, try again.");
+                Msg.Error("mp3together: try register a network.");
                 return;
             }
             ushort syncId = si.syncId;
             if (HostPluginCheck.CurrentStatus == HostPluginCheck.Status.Missing) {
-                Msg.Error("mp3together: the host doesn't have MP3Together, custom songs can't be sent.");
+                Msg.Error("mp3together: Host is missing MP3Together.");
                 return;
             }
             long length;
@@ -1113,7 +1113,7 @@ namespace MP3Together {
             }
             long limit = HostPluginCheck.HostMaxFileBytes > 0 ? HostPluginCheck.HostMaxFileBytes : int.MaxValue;
             if (length <= 0 || length > limit) {
-                Msg.Error(length <= 0 ? "mp3together: " + Path.GetFileName(path) + " is empty." : "mp3together: " + Path.GetFileName(path) + " is " + (length / 1048576f).ToString("F1") + (HostPluginCheck.HostMaxFileBytes > 0 ? " MB, the host allows " + (limit / 1048576f).ToString("F1") + " MB." : " MB, more than one file can hold in memory (2 GB)."));
+                Msg.Error(length <= 0 ? "mp3together: it's empty." : HostPluginCheck.HostMaxFileBytes > 0 ? "mp3together: File over " + (limit / 1048576f).ToString("F1") + " MB, Host limit. " + Path.GetFileName(path) + " is " + (length / 1048576f).ToString("F1") + " MB." : "mp3together: " + Path.GetFileName(path) + " is too big mrrp (2 GB).");
                 MP3TogetherPlugin.Debug.SendBlockedBySize(syncId, length, limit);
                 return;
             }
@@ -1126,7 +1126,7 @@ namespace MP3Together {
             }
             string ext = Path.GetExtension(path).ToLowerInvariant();
             if (ext != ".mp3" && ext != ".wav" && ext != ".ogg") {
-                Msg.Error("mp3together: unsupported file type " + ext);
+                Msg.Error("mp3together: unsupported file type " + ext + ".");
                 return;
             }
             LocalLibraryUI.SetSongActive(true);
@@ -1221,7 +1221,7 @@ namespace MP3Together {
                             MP3TogetherPlugin.Debug.SendAckStalled(syncId);
                         }
                         if (idle > Protocol.SEND_ABORT_SECONDS) {
-                            Msg.Error("mp3together: send aborted - no progress for " + Protocol.SEND_ABORT_SECONDS.ToString("F0") + "s (host not acknowledging or the connection is saturated).");
+                            Msg.Error("mp3together: send aborted, host delulu or the connection is saturated.");
                             Patch_InterceptBrowsePlay.SendCancel(syncId);
                             ForgetPending(syncId);
                             MP3TogetherPlugin.Debug.SendAborted(syncId, "no progress for " + Protocol.SEND_ABORT_SECONDS.ToString("F0") + "s");
@@ -1247,7 +1247,7 @@ namespace MP3Together {
                         CrashLog.Capture("send chunk", e);
                     }
                     if (!chunkSent) {
-                        Msg.Error("mp3together: send failed - the connection rejected a chunk, transfer stopped.");
+                        Msg.Error("mp3together: send failed, the connection rejected a chunk.");
                         try { Patch_InterceptBrowsePlay.SendCancel(syncId); } catch (Exception) { }
                         ForgetPending(syncId);
                         MP3TogetherPlugin.Debug.SendAborted(syncId, "chunk send failed");
@@ -1321,7 +1321,7 @@ namespace MP3Together {
                 } catch (Exception e) {
                     MP3TogetherPlugin.Log.LogError("mp3together: file dialog failed: " + e);
                 }
-                MP3TogetherPlugin.RunOnMainThread(() => onResult(result));
+                MP3Controller.RunOnMainThread(() => onResult(result));
             });
             thread.SetApartmentState(ApartmentState.STA);
             thread.IsBackground = true;
